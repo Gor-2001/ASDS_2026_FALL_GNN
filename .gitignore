@@ -4,3 +4,7 @@ __pycache__/
 .DS_Store
 .ipynb_checkpoints/
 *Zone.Identifier
+
+# Kaggle competition data (download from the competition page)
+Kaggle_Challenge/asds-gnn-link-prediction-task/*.csv
+Kaggle_Challenge/asds-gnn-link-prediction-task/*.txt
