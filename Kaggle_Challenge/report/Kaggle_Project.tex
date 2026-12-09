@@ -1,5 +1,6 @@
 % Kaggle Project: ASDS GNN link prediction challenge
-% Compile with:  tectonic Kaggle_Project.tex
+% Compile from the report/ folder:  tectonic Kaggle_Project.tex
+% Figures are read from ../figures/ (Kaggle_Challenge/figures/).
 \documentclass[11pt]{article}
 
 \usepackage[a4paper,margin=2.5cm]{geometry}
@@ -7,6 +8,7 @@
 \usepackage{booktabs}
 \usepackage{enumitem}
 \usepackage{graphicx}
+\graphicspath{{../figures/}}
 \usepackage[colorlinks=true,linkcolor=blue,urlcolor=blue,citecolor=blue]{hyperref}
 
 \setlist{itemsep=1pt,topsep=3pt}
@@ -168,7 +170,7 @@ GCN + degree  & keywords + $\log(1+d)$ & known edges    & $\mathbf{0.689 \pm 0.0
 
 \begin{figure}[h]
 \centering
-\includegraphics[width=0.85\linewidth]{figures/gcn_learning_curves.png}
+\includegraphics[width=0.85\linewidth]{gcn_learning_curves.png}
 \caption{Training loss and validation accuracy every 10 epochs. Both graph variants jump to about
 0.67 within 30 epochs and stay there; the keyword-only model stays near 0.62.}
 \end{figure}
@@ -198,7 +200,7 @@ place of graph features that carry the same information.
 
 \begin{figure}[h]
 \centering
-\includegraphics[width=0.4\linewidth]{figures/xgb_gcn_importance.png}
+\includegraphics[width=0.4\linewidth]{xgb_gcn_importance.png}
 \caption{XGBoost feature importance with the GCN probability (\texttt{gcn\_proba}) added.}
 \label{fig:imp}
 \end{figure}
