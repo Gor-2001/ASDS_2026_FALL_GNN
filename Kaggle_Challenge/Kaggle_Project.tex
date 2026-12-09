@@ -1,0 +1,233 @@
+% Kaggle Project: ASDS GNN link prediction challenge
+% Compile with:  tectonic Kaggle_Project.tex
+\documentclass[11pt]{article}
+
+\usepackage[a4paper,margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{graphicx}
+\usepackage[colorlinks=true,linkcolor=blue,urlcolor=blue,citecolor=blue]{hyperref}
+
+\setlist{itemsep=1pt,topsep=3pt}
+\newcommand{\keyq}[1]{\begin{center}\fbox{\parbox{0.8\linewidth}{\centering\itshape #1}}\end{center}}
+
+\title{\textbf{Kaggle Project}\\[2pt]
+  \large Link Prediction in an Actor Co-occurrence Network}
+\author{ASDS --- Graph Neural Networks\\[6pt]
+  \small Kaggle team: \textbf{Gor Melkumyan} \quad$\cdot$\quad Members: Gor Melkumyan}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+The task of the
+\href{https://www.kaggle.com/competitions/asds-gnn-link-prediction-task}{ASDS GNN link-prediction challenge}
+is to recover deleted edges of an actor network, using the graph and a bag of keywords for every actor.
+The course model is a \textbf{Graph Convolutional Network} (GCN) from the opening lectures of
+\href{https://snap.stanford.edu/class/cs224w-2023/}{CS224W} and Lab~3, built in DGL and trained end to
+end as a link predictor. Next to it we use a freely chosen model, \textbf{XGBoost} on hand-crafted
+graph features from Labs~1--2. The GCN learns from the graph: message passing adds about 5 accuracy points
+over the same network trained on keywords alone, and the GCN extracts more from the keywords than any
+hand-crafted keyword feature. Stacked into XGBoost, the GCN's prediction becomes the model's most
+important feature. The best Kaggle score so far, \textbf{0.79058}, still comes from XGBoost alone; the GCN
+reaches 0.71744 alone and 0.78308 inside XGBoost.
+\end{abstract}
+
+\section{The Task}
+
+Nodes are $N=3597$ actors; an edge means two actors co-occur on a Wikipedia page. We get
+\texttt{train.txt} with 10\,496 labelled pairs (5\,248 edges, 5\,248 non-edges), \texttt{test.txt} with
+3\,498 unlabelled pairs, and a binary matrix $X\in\{0,1\}^{N\times 932}$ of keywords (about 5 per actor,
+99.4\% zeros). The 5\,217 known edges form one connected graph with a heavy-tailed degree
+distribution (mean degree 2.9, maximum 361, 45\% of actors have degree 1). All 31 self-loops in the
+training set are edges, so we label test self-loops~1 with a fixed rule.
+
+\paragraph{The trap.} The natural move is to build the graph $G$ from the label-1 training pairs and
+compute features of a pair $(u,v)$ on it. For a training edge, however, the edge itself is in $G$:
+``shortest path $=1$'' gives the label away, and for a GCN the two endpoints exchange messages through
+it. A test pair is never in $G$. So everything below depends on one question:
+\keyq{How do we describe a training edge on a graph that does not contain it?}
+
+\section{The Toolbox}
+
+\paragraph{GCN (CS224W, Lab 3): the course model.} Every actor starts from its keyword vector
+$h_u^{(0)}=x_u$ (plus $\log(1+d_u)$ in the degree variant). One \texttt{GraphConv} layer averages the
+messages of the neighbours, weighted by degree, and transforms them:
+\[
+  h_u^{(l+1)} = \sigma\Bigl(\sum_{w\in N(u)\cup\{u\}} \frac{1}{\sqrt{\tilde d_u\,\tilde d_w}}\,
+  W^{(l)} h_w^{(l)}\Bigr),
+  \qquad\text{i.e.}\qquad
+  H^{(l+1)}=\sigma\bigl(\tilde D^{-1/2}\tilde A\tilde D^{-1/2}H^{(l)}W^{(l)}\bigr).
+\]
+Two layers ($932\to128\to64$) give each actor an embedding $h_u$ that mixes its own keywords with
+those of actors up to two steps away. A link needs a score for a \emph{pair}, so a small MLP reads the
+element-wise product:
+$p(u,v)=\sigma\bigl(\mathrm{MLP}(h_u\odot h_v)\bigr)$, trained with binary cross-entropy (Adam, learning
+rate 0.005, weight decay $5\cdot10^{-4}$, dropout 0.5, 300 epochs).
+
+\paragraph{Hand-crafted pair features (Labs 1--2).} For a pair $(u,v)$: degrees, preferential attachment
+$d_u d_v$, common neighbours, Jaccard, Adamic--Adar $\sum_{w\in N(u)\cap N(v)} 1/\log d_w$, shortest-path
+length (capped at 7), and core numbers. \emph{Spectral:} the top 16 eigenvectors of
+$D^{-1/2}AD^{-1/2}$ give each actor a position; we use the cosine of the two positions and whether
+$k$-means puts both in the same cluster. \emph{Keywords:} shared keywords (raw, IDF-weighted, Jaccard)
+and the cosine of 20-dimensional PCA projections.
+
+\paragraph{XGBoost (ML2, Lecture 4): the free choice.} Gradient-boosted trees fitted with second-order
+steps on a regularized objective
+\[
+  \sum_{i=1}^{n} L\bigl(y_i, f(x_i)\bigr) + \sum_{m=1}^{M}\Omega(T_m),\qquad
+  \Omega(T)=\gamma\,|\text{leaves}| + \tfrac12\lambda\sum_j w_j^2 ,
+\]
+with hyperparameters tuned by Optuna on cross-validated accuracy.
+
+\paragraph{Two kernels.} DGL ships Linux wheels only up to Python~3.12 and torch~2.2.1. The GCN
+notebooks therefore run in a separate \texttt{lab3} kernel (Python 3.12, DGL 2.1, PyTorch 2.2.1), and
+the feature and XGBoost notebooks run in the main \texttt{asds} kernel (Python 3.14, networkx,
+scikit-learn, XGBoost, Optuna). The two kernels exchange GCN predictions through CSV files in
+\texttt{features/}.
+
+\section{The Experiments}
+
+\begin{enumerate}[leftmargin=*]
+  \item \textbf{Exploration.} We measured the statistics of Section~1. Shared keywords are almost
+    the same for edges and non-edges (0.83 vs 0.84 on average), a first hint that the raw keywords are
+    weak.
+  \item \textbf{Out-of-fold features + model comparison.} We split the training pairs into 5 folds and
+    describe each fold on the graph of the other four, so no pair sees its own edge. XGBoost beats
+    logistic regression, a decision tree, a random forest and LightGBM. In the ablation, graph
+    features reach 0.738, adding spectral features gives 0.745, and keyword features alone give 0.514.
+  \item \textbf{More folds + Optuna.} With 5 folds the training graphs hold only 80\% of the edges,
+    while test features use 100\%. Moving to 20 folds and tuning XGBoost raised CV accuracy to 0.795,
+    yet the Kaggle score \emph{dropped}, and the model predicted only 38\% of test pairs as edges.
+  \item[3b.] \textbf{Connected removal (Lab 2 style).} The known graph is connected, so the organizers
+    probably hid edges without disconnecting it. We copied that process: remove 10\% or 25\% of the
+    edges while keeping the graph connected, and use random non-edges as negatives. The training
+    features now resemble the test features much more closely with 10\% removal (pairs at distance
+    ``unreachable'': 33\% vs 23\% on test, down from 59\%), but the Kaggle score did not improve.
+  \item \textbf{GCN} (Section~\ref{sec:gcn}). The course model trained end to end in DGL.
+  \item \textbf{GCN inside XGBoost} (Section~\ref{sec:gcn}). The GCN's out-of-fold probability as one
+    more XGBoost feature.
+\end{enumerate}
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{@{}llccc@{}}
+\toprule
+Exp. & Setup & CV acc. & CV AUC & Kaggle (public) \\
+\midrule
+2  & XGBoost, 5-fold out-of-fold features        & 0.742 & 0.820 & \textbf{0.79058}$^\dagger$ \\
+3  & XGBoost, 20 folds, Optuna-tuned             & 0.795 & 0.871 & 0.77456 \\
+3  & \quad same, threshold set to 50\% edges     & ---   & ---   & 0.77818 \\
+3b & XGBoost, connected removal 10\%             & 0.782 & 0.860 & 0.77866$^\dagger$ \\
+3b & XGBoost, connected removal 25\%             & 0.790 & 0.866 & 0.74753 \\
+\midrule
+4  & \textbf{GCN + degree} (DGL)                 & 0.689$^\ast$ & 0.756$^\ast$ & 0.71744 \\
+5  & \textbf{XGBoost + GCN feature}              & 0.741 & 0.821 & 0.78308 \\
+5  & XGBoost, Exp.~2 features re-run             & 0.743 & 0.821 & 0.78324 \\
+\bottomrule
+\end{tabular}
+
+\smallskip
+{\footnotesize $^\ast$ held-out validation split, mean of 3 seeds. \quad $^\dagger$ selected as a final Kaggle submission.}
+\caption{All experiments. CV numbers from different experiments are not directly comparable, because
+each experiment builds its training graphs differently.}
+\end{table}
+
+\section{The GCN in Detail}\label{sec:gcn}
+
+\paragraph{Training without the trap.} The GCN meets the trap of Section~1 in a sharper form: if the
+edge $(u,v)$ is in the graph, $u$ and $v$ send each other messages and their embeddings become similar
+because of the very edge we want to predict. So in \emph{every} epoch we hide a fresh random 20\% of
+the known edges, run message passing on the remaining 80\%, and ask the model to score the hidden edges
+(label 1) against as many non-edges from \texttt{train.txt} (label 0). Over 300 epochs every edge is
+both a message channel and a target, but never at the same time. Validation pairs (20\% of
+\texttt{train.txt}) are never put in the graph, exactly like test pairs.
+
+\paragraph{Does the graph help? (Exp.~4)} We trained three variants of the same network, three seeds
+each. \emph{No graph} keeps only self-loops, so each actor sees only its own keywords: this isolates
+what message passing adds.
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Variant & Node input & Graph & Val. accuracy & Val. AUC \\
+\midrule
+No graph      & keywords              & self-loops only & $0.623 \pm 0.007$ & $0.655 \pm 0.005$ \\
+GCN           & keywords              & known edges     & $0.677 \pm 0.007$ & $0.742 \pm 0.002$ \\
+GCN + degree  & keywords + $\log(1+d)$ & known edges    & $\mathbf{0.689 \pm 0.003}$ & $\mathbf{0.756 \pm 0.002}$ \\
+\bottomrule
+\end{tabular}
+\caption{GCN variants on the held-out validation pairs (mean $\pm$ std over 3 seeds).}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.85\linewidth]{figures/gcn_learning_curves.png}
+\caption{Training loss and validation accuracy every 10 epochs. Both graph variants jump to about
+0.67 within 30 epochs and stay there; the keyword-only model stays near 0.62.}
+\end{figure}
+
+Three things stand out:
+\begin{itemize}
+  \item \textbf{Message passing adds 5.4 accuracy points and 0.09 AUC} over the same network without
+    edges. This is the core claim of the GNN lectures, measured on this data.
+  \item \textbf{Degree has to be given back.} The symmetric normalization
+    $1/\sqrt{\tilde d_u\tilde d_w}$ hides how many neighbours an actor has, yet degree is the strongest
+    single hand-crafted feature. Adding $\log(1+d_u)$ to the input gains another 1.2 points, and the
+    spread across seeds drops from 0.007 to 0.003.
+  \item \textbf{The GCN extracts more from the keywords.} Even without the graph, the network reaches
+    0.623, while the hand-crafted keyword features (shared, IDF-weighted, PCA) reach only 0.514 with
+    XGBoost (a different split, but the gap is large). A learned embedding of 932 sparse keywords beats counting shared ones.
+\end{itemize}
+
+\paragraph{Stability (Exp.~5a).} To use the GCN as a feature, we retrained it on the same 5 folds as
+Exp.~2 and predicted each held-out fold. Fold accuracies range from 0.678 to 0.696; out of fold it
+reaches \textbf{0.688 accuracy and 0.764 AUC}, in line with the single split above.
+
+\paragraph{The GCN inside XGBoost (Exp.~5b).} The GCN probability separates the classes well (mean 0.55
+on edges, 0.31 on non-edges), and XGBoost on it alone reaches 0.698. Added to the hand-crafted features,
+it becomes \textbf{the most important feature} of the boosted trees (Figure~\ref{fig:imp}), ahead of
+degree. CV accuracy, however, stays where it was (0.741 vs 0.743): the trees most likely use the GCN in
+place of graph features that carry the same information.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.4\linewidth]{figures/xgb_gcn_importance.png}
+\caption{XGBoost feature importance with the GCN probability (\texttt{gcn\_proba}) added.}
+\label{fig:imp}
+\end{figure}
+
+\paragraph{On Kaggle.} The GCN alone scores 0.71744. It predicts only 27\% of test pairs as edges
+(XGBoost: 46\%), so at the default threshold of 0.5 it misses many hidden edges. A likely cause is the same
+train/test gap as in Exp.~3: in training it scored pairs on a graph with 80\% of the edges, and at test
+time it sees 100\%. Inside XGBoost the GCN scores 0.78308, close to the best submission.
+
+\section{What Is Going On}
+
+\paragraph{CV and Kaggle disagree.} Experiments 3 and 3b raised CV accuracy by 4--5 points and lowered
+the Kaggle score. Changing how the training graphs are built changes the problem that CV measures, so
+CV can rank models only \emph{within} one experiment. The share of test pairs predicted as edges
+(46\% in Exp.~2, 38\% in Exp.~3, 27\% for the GCN) proved a more useful sign of a train/test mismatch.
+
+\paragraph{The graph carries the signal.} Every XGBoost model built on graph features reached about
+0.74, and inside the GCN the graph is worth 5 points over the keywords. In this network,
+\emph{who your neighbours are} predicts links far better than \emph{what your page says}.
+
+\paragraph{The GCN learns what the features encode by hand.} With only two layers, the GCN seems to
+rediscover much of what common neighbours, degree and spectral position give XGBoost directly. That is why the
+trees rank it first, yet gain nothing in accuracy from it.
+
+\section{Next Time}
+
+Fix the GCN's threshold so that it predicts about half of the test pairs as edges, and hide fewer edges
+per epoch so that training graphs look more like the test graph. Try stronger GNN link predictors from
+later CS224W lectures (GraphSAGE, SEAL-style subgraph features), feed the hand-crafted pair features
+into the GCN scorer, and average the GCN's and XGBoost's probabilities in place of stacking.
+
+\end{document}
