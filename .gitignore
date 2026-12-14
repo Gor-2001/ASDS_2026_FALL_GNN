@@ -6,7 +6,6 @@ __pycache__/
 *Zone.Identifier
 
 # Kaggle competition data (download from the competition page)
-Kaggle_Challenge/asds-gnn-link-prediction-task/*.csv
-Kaggle_Challenge/asds-gnn-link-prediction-task/*.txt
-Kaggle_Challenge/
+Kaggle_Challenge/asds-gnn-link-prediction-task/*
+Kaggle_Challenge/asds-gnn-link-prediction-task/*
 Literature/
