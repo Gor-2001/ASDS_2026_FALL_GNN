@@ -9,3 +9,6 @@ __pycache__/
 Kaggle_Challenge/asds-gnn-link-prediction-task/*
 Kaggle_Challenge/asds-gnn-link-prediction-task/*
 Literature/
+
+*.pdf
+!Kaggle_Challenge/report/Kaggle_Project.pdf
